@@ -47,6 +47,8 @@ PyTorch FP16 출력과 TensorRT FP16 출력을 직접 비교한 PSNR은 **52.15 
 
 [MEt3R](https://github.com/mohammadasim98/met3r)은 MASt3R 백본으로 두 시점 사이의 일관성을 측정하는 지표이며, 낮을수록 좋습니다. 연속 프레임 쌍마다 계산했고, 입력은 긴 변 512의 원본 비율입니다.
 
+(논문에서 측정한 MEt3R과 동일한 세팅으로 측정하지 않아 성능 차이가 존재합니다. PyTorch와 TensorRT 간의 성능 차이가 존재하는지 확인하기 위한 실험입니다.)
+
 | 조건 | PyTorch FP16 | TensorRT FP16 | 차이 |
 |---|---:|---:|---:|
 | 전체 | 0.1420 | 0.1420 | 0 |
