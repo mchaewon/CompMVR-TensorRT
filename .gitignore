@@ -1,0 +1,21 @@
+# weights, engines, data and results are never committed
+*.onnx
+*.onnx.data
+*.engine
+*.plan
+*.pth
+*.pkl
+*.ckpt
+*.safetensors
+*.npy
+*.npz
+onnx_export/
+trt_engines/
+checkpoints/
+model_zoo/
+dataset/
+results/
+*.log
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
