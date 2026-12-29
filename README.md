@@ -95,13 +95,7 @@ cd CompMVR
 - `checkpoints/CPE.pth`
 - `checkpoints/CompMVR.pkl`
 - testset (`dataset/testset/<codec>/<QP>/Free/<scene>/`, `dataset/testset/GT/Free/<scene>/`)
-
-원본 저장소의 `vaehook.py`는 상대 import 때문에 스크립트에서 import되지 않습니다. 한 줄만 고치면 됩니다.
-
-```bash
-sed -i 's/from \.\.\.diffusion\.my_utils import devices/from diffusion.my_utils import devices/' \
-  diffusion/my_utils/vaehook.py
-```
+  
 
 ### 2. 컨테이너
 
