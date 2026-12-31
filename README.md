@@ -4,6 +4,7 @@
 
 - 이 저장소에는 **스크립트만** 있습니다. 모델 코드와 가중치는 원본 CompMVR 저장소를 사용합니다.
 - 결과 요약: Free testset에서 PyTorch FP16 대비 **5.7~6.2배** 빨라졌고, PSNR 차이는 **0.001 dB 이하**, LPIPS·DISTS·MEt3R은 사실상 같습니다.
+- 엣지 배포: 같은 ONNX로 **Jetson Orin Nano 8GB**에서 엔진을 빌드해 서버와 같은 화질(PSNR 차이 0.001 dB)로 **0.9 fps, 19.4 W**에 동작합니다.
 
 ## 결과 (Free testset)
 
@@ -74,6 +75,34 @@ PyTorch FP16 출력과 TensorRT FP16 출력을 직접 비교한 PSNR은 **52.15 
 | 728×464, 744×496 | 768×512 | 2,229 ms | 360.5 ms | **6.18배** | 1.8 → 11.1 |
 | 944×512 | 960×512 | 2,729 ms | 479.8 ms | **5.69배** | 1.5 → 8.3 |
 
+### 엣지 기기 (Jetson Orin Nano 8GB)
+
+같은 ONNX를 Jetson Orin Nano 8GB(JetPack 6.2, TensorRT 10.3, 전원 모드 MAXN_SUPER)에서 엔진으로 빌드해 Free testset의 HEVC QP42(7개 장면, 1,398 프레임)를 복원했습니다. 화질은 서버 TensorRT 결과와 비교했습니다. 실행 방법은 [`scripts/jetson/README.md`](scripts/jetson/README.md)에 있습니다.
+
+| | PSNR↑ | MS-SSIM↑ | LPIPS↓ | DISTS↓ | NIQE↓ | MUSIQ↑ | MANIQA↑ | CLIPIQA↑ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 서버 TensorRT FP16 | 25.3026 | 0.8996 | 0.3237 | 0.1054 | 3.4314 | 67.5583 | 0.4042 | 0.6493 |
+| Orin Nano TensorRT FP16 | 25.3038 | 0.8996 | 0.3237 | 0.1054 | 3.4316 | 67.5347 | 0.4034 | 0.6490 |
+| 차이 | +0.0012 | 0 | 0 | 0 | +0.0002 | −0.0236 | −0.0008 | −0.0003 |
+
+서버 출력과 Orin Nano 출력을 직접 비교한 PSNR은 **52.47 dB**입니다.
+
+| 768×512, 4-view | 서버 (RTX 6000 Ada) | Jetson Orin Nano 8GB |
+|---|---:|---:|
+| 엔진 GPU 시간 (`trtexec`) | 360.5 ms (11.1 fps) | 4,363 ms (0.92 fps) |
+| 실제 처리 시간 (`trt_eval.py`, 이미지 입출력 포함) | 약 300 ms (13.3 fps) | 4,454 ms (0.90 fps) |
+| 소비 전력 (GPU가 일하는 구간 평균) | 185.0 W (GPU 보드, `nvidia-smi`) | 19.4 W (모듈 전체, `tegrastats` VDD_IN) |
+| 프레임당 에너지 | 약 13.9 J | 21.6 J |
+
+- 전력은 0.5초마다 기록하고, GPU가 일하는 구간만 평균했습니다(서버 60 W 초과, Jetson GPU 사용률 50% 이상). 서버 값은 GPU 보드만, Jetson 값은 CPU와 메모리를 포함한 모듈 전체라 서버 쪽에 유리한 비교입니다.
+- 프레임당 에너지는 서버가 약 1.6배 적고, Jetson의 장점은 효율보다 낮은 절대 전력(약 1/10)과 기기 안에서 처리할 수 있다는 점입니다.
+- Orin Nano에서는 VAE decoder가 엔진 시간의 44%, UNet이 29%를 차지하고, GPU 밖 작업(이미지 입출력 등)은 2%입니다.
+- 0.9 fps라 실시간 영상 처리는 어렵고, 촬영한 뒤 기기 안에서 처리하는 용도에 맞습니다(장면 200장에 약 4분).
+- 8GB 메모리에 맞추기 위해 바꾼 설정:
+  - ONNX를 FP16으로 저장 (UNet 4 GB → 2 GB)
+  - VAE를 1장씩 처리 (encoder 실행 메모리 2.20 → 0.56 GiB, 결과는 같음)
+  - 빌드 작업 공간 512 MB, 최적화 수준 1, 빌드 동안 swap 8 GB (swap 없이는 UNet 빌드가 메모리 부족으로 강제 종료됨)
+
 ## 주요 작업
 
 - **프로파일링**: 단계별 latency와 VRAM을 측정해 병목을 찾았습니다. VAE decoder가 전체의 40%를 차지했고, view attention은 해상도의 제곱으로 늘어났습니다.
@@ -82,6 +111,7 @@ PyTorch FP16 출력과 TensorRT FP16 출력을 직접 비교한 PSNR은 **52.15 
 - **TensorRT FP16**: fused MHA가 적용된 것을 확인했습니다. 원본 모델의 UNet 타일링과 Gaussian 블렌딩은 numpy로 똑같이 재현했습니다.
 - **INT8 검토**: ModelOpt PTQ로 블록별 민감도를 분석했습니다. VAE가 양자화에 민감해서(전체 INT8 적용 시 27 dB) FP16을 최종 설정으로 정했습니다.
 - **고해상도 처리**: 1600×1200에서 VAE attention 크기가 int32 인덱스 한계(2³¹)를 넘는 문제가 있었습니다. 결과를 바꾸지 않도록 VAE를 2장씩 나눠 처리해 해결했습니다.
+- **엣지 배포**: Jetson Orin Nano 8GB에서 첫 UNet 엔진 빌드가 메모리 부족으로 종료됐습니다. FP16 ONNX 변환, VAE 단일 뷰 처리, 빌드 메모리 제한으로 해결했고, 서버와 같은 화질을 확인했습니다.
 
 ## 환경 설정
 
@@ -148,6 +178,7 @@ DATA="--testset_root ./dataset/testset --dataset Free"
   - 512 고정 크기 엔진과 보고서: `export_onnx.sh`, `trt_build.sh`, `trt_verify.py`, `trt_report.py`
   - 정밀도 비교: `compare_precision.py`
   - INT8 검토: `make_calib.py`, `quantize_int8.py`, `int8_sensitivity.py`
+- Jetson 배포는 [`scripts/jetson/README.md`](scripts/jetson/README.md)의 순서를 따릅니다.
 
 ## 스크립트 구성
 
@@ -159,6 +190,8 @@ DATA="--testset_root ./dataset/testset --dataset Free"
 | `make_calib.py`, `quantize_int8.py`, `int8_sensitivity.py` | INT8 PTQ와 블록별 민감도 분석 |
 | `eval_common.py`, `torch_eval.py`, `trt_build_eval.py`, `trt_eval.py` | 데이터셋 전체 복원 (PyTorch / TensorRT, 해상도별 엔진) |
 | `eval_metrics.py`, `speed_table.py`, `met3r_eval.py`, `setup_met3r.sh` | 화질 지표, 속도표, MEt3R |
+| `onnx_to_fp16.py`, `compare_outputs.py` | FP16 ONNX 변환(입출력은 FP32 유지), 두 복원 결과의 픽셀 비교 |
+| `jetson/setup.sh`, `build.sh`, `run.sh`, `summary.py`, `pack.sh` | Jetson 환경 준비, 저메모리 엔진 빌드, 전력 측정과 함께 복원, 속도·전력 요약, 서버에서 Jetson용 묶음 생성 |
 
 ## License
 

@@ -100,7 +100,18 @@ def main():
     p.add_argument("--bench_seconds", type=int, default=5)
     p.add_argument("--rebuild", action="store_true")
     p.add_argument("--int8_name", default="int8", help="int8 or int8_mixed (int8_sensitivity.py --apply)")
+    # small-memory devices (Jetson): fewer VAE views per call, smaller builder workspace, fewer tactics
+    p.add_argument("--vae_batch", type=int, default=0,
+                   help="VAE views per call (1, 2 or 4; 0: automatic, 4 unless the int32 limit needs fewer). "
+                        "Smaller = less activation memory, same output")
+    p.add_argument("--workspace_mb", type=int, default=0, help="trtexec builder workspace limit (0: default)")
+    p.add_argument("--opt_level", type=int, default=-1,
+                   help="trtexec --builderOptimizationLevel 0-5 (-1: default 3); lower builds faster with less memory")
     args = p.parse_args()
+    if args.vae_batch not in (0, 1, 2, 4):
+        raise SystemExit("[ERROR] --vae_batch must be 1, 2 or 4")
+    build_extra = ([f"--memPoolSize=workspace:{args.workspace_mb}"] if args.workspace_mb else []) + \
+                  ([f"--builderOptimizationLevel={args.opt_level}"] if args.opt_level >= 0 else [])
 
     man = json.load(open(op.join(args.onnx_dir, "manifest.json")))
     if not man.get("dynamic"):
@@ -117,6 +128,8 @@ def main():
     for H, W in sizes:
         Hp, Wp = padded_size(H, W)
         vb = vae_batch(Hp, Wp, V)
+        if args.vae_batch:
+            vb = min(vb, args.vae_batch)
         if vb < V and "encoder" not in man.get("dynamic_batch_parts", []):
             raise SystemExit(f"[ERROR] {W}x{H} needs the VAE at {vb} views per call, but {args.onnx_dir} "
                              f"has a fixed batch: re-run scripts/export_dynamic.sh with the current scripts")
@@ -149,10 +162,10 @@ def main():
             if stale:
                 print(f"  [{part}] engine was built for other shapes, rebuilding")
             if args.rebuild or stale or not op.exists(eng):
-                print(f"  [{part}] build {' '.join(flags)} {shp[part]}", flush=True)
+                print(f"  [{part}] build {' '.join(flags + build_extra)} {shp[part]}", flush=True)
                 run([exe, f"--onnx={op.join(src_dir, part, 'model.onnx')}", f"--saveEngine={eng}", *flags,
                      f"--minShapes={shp[part]}", f"--optShapes={shp[part]}", f"--maxShapes={shp[part]}",
-                     "--profilingVerbosity=detailed", "--skipInference"],
+                     "--profilingVerbosity=detailed", "--skipInference", *build_extra],
                     op.join(d, f"{part}_build.log"))
                 if op.islink(stamp):
                     os.remove(stamp)
